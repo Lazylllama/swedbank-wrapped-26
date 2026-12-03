@@ -4,6 +4,8 @@ import { AnimatePresence, motion } from "motion/react";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { saveBundle, type WrappedBundle } from "@/lib/bundle";
+import { maskDump } from "@/lib/dump/mask";
+import { downloadJson } from "@/lib/friend";
 import { STEP_LABEL, runPipeline, type Step } from "@/lib/pipeline";
 import { Blob } from "../motion/primitives";
 
@@ -81,9 +83,16 @@ export function Processing({
         {error && (
           <div className="mt-6 space-y-4">
             <p className="rounded-xl border-[3px] border-accent2 p-4 font-bold">{error}</p>
-            <button className="btn" onClick={onCancel}>
-              Tillbaka
-            </button>
+            <div className="flex flex-wrap items-center gap-4">
+              <button className="btn" onClick={onCancel}>
+                Tillbaka
+              </button>
+              {source !== "demo" && (
+                <button className="text-sm font-bold underline" onClick={() => downloadJson(maskDump(dump), "wrapped26-felsokning.json")}>
+                  Ladda ner felsökningsfil (maskad)
+                </button>
+              )}
+            </div>
           </div>
         )}
       </div>

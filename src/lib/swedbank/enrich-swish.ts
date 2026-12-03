@@ -1,6 +1,6 @@
 import type { RawSwishDetail, RawTransaction } from "../dump/schema";
 import { parseAmountOre } from "../normalize/amount";
-import { rawRowDate } from "../normalize/transaction";
+import { rawDescription, rawRowDate } from "../normalize/raw";
 import { extractRows } from "./paginate";
 
 /**
@@ -27,7 +27,7 @@ export function legacySwishCandidates(legacyResponses: unknown[]): SwishCandidat
   for (const res of legacyResponses) {
     for (const row of extractRows(res)) {
       const r = row as RawTransaction & { details?: { id?: string } };
-      const description = (r.description ?? "").trim();
+      const description = rawDescription(r);
       if (!/^swish\b/i.test(description)) continue;
       const detailsId = r.details?.id;
       const date = rawRowDate(r);
@@ -52,7 +52,7 @@ export function matchToRow(c: SwishCandidate, rows: Obj[], taken: Set<Obj>): Obj
       if (taken.has(row)) continue;
       const r = row as RawTransaction;
       if (parseAmountOre(r.amount) !== c.ore) continue;
-      const desc = (r.description ?? "").trim();
+      const desc = rawDescription(r);
       if (strict ? desc.toLowerCase() !== c.description.toLowerCase() : !/^swish\b/i.test(desc)) continue;
       const d = rawRowDate(r);
       if (!d) continue;
@@ -105,7 +105,7 @@ export async function enrichSwish(
         transactionDate: typeof detail?.transactionDate === "string" ? detail.transactionDate : undefined,
         swishTransactionInfo: detail?.swishTransactionInfo as RawSwishDetail["swishTransactionInfo"],
         swishDetails: detail?.swishDetails as RawSwishDetail["swishDetails"],
-        match: { accountKey: account.key, date: rawRowDate(r)!, amount: oreString(c.ore), description: (r.description ?? "").trim() },
+        match: { accountKey: account.key, date: rawRowDate(r)!, amount: oreString(c.ore), description: rawDescription(r) },
       });
     } catch {}
     opts.onProgress?.(done, candidates.length);

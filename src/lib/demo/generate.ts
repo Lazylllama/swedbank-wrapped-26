@@ -189,6 +189,56 @@ export function generateDemoDump(seed = 2026): RawDump {
   return toRawDump(drafts, g);
 }
 
+/** Ids as observed on real rows (see CATEGORY_ID_BUCKET in normalize/merchants.ts); -2 = uncategorised. */
+const CATEGORY_ID: Record<string, number> = { ID_FOOD: 14, ID_RESTAURANT: 202, ID_TRANSPORT: 270, ID_SHOPPING: 66 };
+
+function transCode(d: Draft): string {
+  if (d.swish) return d.swish.dir === "out" ? "256" : "255";
+  if (/^AG\s/.test(d.desc)) return "120";
+  if (/^LÖN/.test(d.desc)) return "130";
+  if (/^Överföring|^Övf/i.test(d.desc)) return "552";
+  if (/avgift/i.test(d.desc)) return "198";
+  return "261";
+}
+
+/**
+ * A row as `engagement/account/{id}/transactions` returns it: `text`,
+ * `dateFormatted`, number amount in kronor and `parsedData` key/value pairs.
+ * Deterministic (no RNG draws) so the demo numbers stay put.
+ */
+function newEndpointRow(d: Draft, n: number, uniqueTransactionId: string, date: string, booked: string): RawTransaction {
+  const code = transCode(d);
+  const parsed: { key: string; value: string }[] = [
+    { key: "TextSv", value: d.desc },
+    { key: "BookedDate", value: `${booked}T00:00:00` },
+    { key: "TransCode", value: code },
+  ];
+  // About half of real card rows carry a MerchantName; the rest only have terminal text.
+  if (code === "261" && n % 2 === 0) parsed.push({ key: "MerchantName", value: d.desc });
+  // Most Swish rows name the other party; every 7th doesn't, so legacy enrichment still matters.
+  if (d.swish && n % 7 !== 0) parsed.push({ key: d.swish.dir === "out" ? "SwishToName" : "SwishFromName", value: d.swish.name.toUpperCase() });
+  const categoryId = d.cat ? CATEGORY_ID[d.cat.group] ?? -2 : -2;
+  return {
+    uniqueTransactionId,
+    reservationId: null,
+    accountId: 1000001,
+    text: d.desc,
+    date: `${date}T00:00:00.00000`,
+    dateFormatted: `${date}T00:00:00.00000`,
+    timestamp: `${date}T12:00:00.000+01:00`,
+    amount: d.ore / 100,
+    currency: "SEK",
+    isUncleared: false,
+    isOwnAccountTransfer: false,
+    categoryId,
+    detectedCategories: [{ categoryId, score: 0.9 }],
+    hasUncertainCategorization: false,
+    comments: [],
+    tags: [],
+    parsedData: parsed,
+  } as RawTransaction;
+}
+
 function toRawDump(drafts: Draft[], g: Gen): RawDump {
   drafts.sort((a, b) => a.date.getTime() - b.date.getTime());
   const balances = { privat: 4120000, spar: 4500000 };
@@ -200,16 +250,23 @@ function toRawDump(drafts: Draft[], g: Gen): RawDump {
     balances[d.account] += d.ore;
     const date = iso(d.date);
     const amount = sbAmount(d.ore);
-    const row: RawTransaction = {
-      uniqueTransactionId: `DEMO${(++n).toString(36).toUpperCase().padStart(6, "0")}${Math.floor(g.r() * 1e6).toString(36).toUpperCase()}`,
-      transactionDate: date,
-      bookedDate: iso(d.date.getUTCDay() === 0 || d.date.getUTCDay() === 6 ? nextBankDay(d.date) : d.date),
-      description: d.desc,
-      amount,
-      currency: "SEK",
-      accountingBalance: { amount: sbAmount(balances[d.account]), currencyCode: "SEK" },
-      ...(d.cat ? { categorizations: { categories: [{ name: d.cat.name, group: d.cat.group, amount }] } } : {}),
-    };
+    const booked = iso(d.date.getUTCDay() === 0 || d.date.getUTCDay() === 6 ? nextBankDay(d.date) : d.date);
+    const uniqueTransactionId = `DEMO${(++n).toString(36).toUpperCase().padStart(6, "0")}${Math.floor(g.r() * 1e6).toString(36).toUpperCase()}`;
+    // The everyday account uses the #47 endpoint shape (what a real fetch returns today),
+    // the savings account the legacy shape, so /demo exercises both readers.
+    const row: RawTransaction =
+      d.account === "privat"
+        ? newEndpointRow(d, n, uniqueTransactionId, date, booked)
+        : {
+            uniqueTransactionId,
+            transactionDate: date,
+            bookedDate: booked,
+            description: d.desc,
+            amount,
+            currency: "SEK",
+            accountingBalance: { amount: sbAmount(balances[d.account]), currencyCode: "SEK" },
+            ...(d.cat ? { categorizations: { categories: [{ name: d.cat.name, group: d.cat.group, amount }] } } : {}),
+          };
     rows[d.account].push(row);
     // Swedbank's details endpoint is capped in the real fetcher; simulate ~90% coverage.
     if (d.swish && g.r() < 0.9) {

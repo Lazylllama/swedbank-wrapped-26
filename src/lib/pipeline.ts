@@ -7,7 +7,7 @@ import { generateDemoDump } from "./demo/generate";
 import { parseDump, type RawDump } from "./dump/schema";
 import { MERCHANT_RULES } from "./normalize/merchants";
 import { normalizeDump } from "./normalize/transaction";
-import { buildWrapped, type WrappedStats } from "./stats/build";
+import { UNKNOWN_MERCHANT, buildWrapped, type WrappedStats } from "./stats/build";
 import { BUCKETS, type Bucket, type Dataset } from "./types";
 
 export type Step = "parse" | "normalize" | "merchants" | "stats" | "copy" | "done";
@@ -72,6 +72,7 @@ export async function runPipeline(
   const dataset = normalizeDump(dump);
   const warnings = [...dataset.warnings];
   if (dataset.txns.length < 20) warnings.push(`Bara ${dataset.txns.length} transaktioner i perioden. Wrapped blir tunn.`);
+  warnings.push(...dataQualityWarnings(dataset));
 
   let aiError: string | undefined;
   if (opts.useAI) {
@@ -113,6 +114,25 @@ export async function runPipeline(
   }
   step("done");
   return { bundle: makeBundle(stats, copy, { source: opts.source, generatedBy, lang: opts.lang ?? "sv" }), dataset, warnings, aiError };
+}
+
+/** Things that make a Wrapped quietly wrong: say them out loud instead. */
+export function dataQualityWarnings(ds: Dataset): string[] {
+  const out: string[] = [];
+  const card = ds.txns.filter((t) => t.kind === "card" && t.amountOre < 0);
+  const total = card.reduce((a, t) => a - t.amountOre, 0);
+  const unknown = card.filter((t) => t.merchantRaw === UNKNOWN_MERCHANT).reduce((a, t) => a - t.amountOre, 0);
+  if (total > 0 && unknown / total > 0.4) out.push(`${Math.round((unknown / total) * 100)} % av kortköpen saknar butiksnamn. Dumpen har ett format vi inte känner igen, skicka en felsökningsfil.`);
+
+  const yearStart = ds.period.from;
+  const feb = `${yearStart.slice(0, 4)}-02-01`;
+  for (const a of ds.accounts) {
+    const rows = ds.txns.filter((t) => t.accountKey === a.key);
+    if (rows.length < 10) continue;
+    const first = rows.reduce((m, t) => (t.date < m ? t.date : m), rows[0].date);
+    if (first > feb) out.push(`${a.name}: datan börjar ${first}. Hämtningen nådde inte hela året, logga in igen för allt.`);
+  }
+  return out;
 }
 
 /** Neutral token-only copy for real data when Claude is unavailable (the demo roast would lie). */

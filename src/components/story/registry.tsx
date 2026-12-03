@@ -45,6 +45,8 @@ export function availableSlides(b: WrappedBundle): SlideId[] {
         return s.merchants.topByCount.length > 0;
       case "top5":
         return s.merchants.topBySpend.length >= 3;
+      case "category":
+        return s.categories.filter((c) => c.ore > 0).length >= 2;
       default:
         return true;
     }

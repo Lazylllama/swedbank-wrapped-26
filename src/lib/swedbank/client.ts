@@ -4,7 +4,9 @@
  * cookies in memory and never writes them anywhere.
  */
 
-export const BASE_URI = "https://auth.api.swedbank.se/TDE_DAP_Portal_REST_WEB/api/v5/";
+export const HOST = "https://auth.api.swedbank.se";
+export const API_ROOT = `${HOST}/TDE_DAP_Portal_REST_WEB/api`;
+export const BASE_URI = `${API_ROOT}/v5/`;
 export const ENDPOINT_TERMINATE = "identification/logout";
 
 export interface AppInfo {
@@ -17,8 +19,9 @@ export class SwedbankApiError extends Error {
     public status: number,
     public endpoint: string,
     public body: string,
+    message?: string,
   ) {
-    super(`Swedbank svarade ${status} på ${endpoint.split("?")[0]}`);
+    super(message ?? `Swedbank svarade ${status} på ${endpoint.split("?")[0]}`);
   }
 }
 
@@ -39,7 +42,9 @@ export class SwedbankClient {
   /** Resolve an endpoint or a `links.*.uri` value against the API base. */
   static resolve(endpoint: string): string {
     if (/^https:\/\//.test(endpoint)) return endpoint;
-    if (endpoint.startsWith("/")) return new URL(endpoint, "https://auth.api.swedbank.se").toString();
+    if (endpoint.startsWith("/TDE_DAP_Portal_REST_WEB/")) return `${HOST}${endpoint}`;
+    // `links.next.uri` comes back as "/v5/engagement/...", relative to the API root, not the host.
+    if (endpoint.startsWith("/")) return `${API_ROOT}${endpoint}`;
     return new URL(endpoint, BASE_URI).toString();
   }
 
@@ -66,7 +71,7 @@ export class SwedbankClient {
     }
   }
 
-  async request(method: "GET" | "POST" | "PUT" | "DELETE", endpoint: string, opts: { body?: unknown; binary?: boolean } = {}) {
+  async request(method: "GET" | "POST" | "PUT" | "DELETE", endpoint: string, opts: { body?: unknown; binary?: boolean; json?: boolean } = {}) {
     const headers: Record<string, string> = {
       Authorization: this.authorization,
       Accept: "*/*",
@@ -95,11 +100,19 @@ export class SwedbankClient {
         return JSON.parse(text) as unknown;
       } catch {}
     }
+    // A JSON endpoint answering with HTML/empty is a wrong URL or a dead session, not data.
+    if (opts.json) {
+      throw new SwedbankApiError(res.status, endpoint, text.slice(0, 500), `Swedbank gav oväntat svar (${type || "okänd typ"}) på ${endpoint.split("?")[0]}`);
+    }
     return text;
   }
 
   get<T = unknown>(endpoint: string) {
     return this.request("GET", endpoint) as Promise<T>;
+  }
+  /** GET that must return JSON; anything else throws. */
+  getJson<T = unknown>(endpoint: string) {
+    return this.request("GET", endpoint, { json: true }) as Promise<T>;
   }
   post<T = unknown>(endpoint: string, body?: unknown) {
     return this.request("POST", endpoint, { body }) as Promise<T>;

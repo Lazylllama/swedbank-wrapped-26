@@ -4,13 +4,16 @@ import type { BankType } from "./appdata";
 import type { SwedbankClient } from "./client";
 import { enrichSwish } from "./enrich-swish";
 import { paginateTransactions } from "./paginate";
+import { rawDescription, rawHasSwishParty } from "../normalize/raw";
+import type { RawTransaction } from "../dump/schema";
 
 type Obj = Record<string, unknown>;
 
 export type FetchEvent =
   | { type: "step"; label: string }
   | { type: "account"; name: string; kind: RawAccount["kind"] }
-  | { type: "page"; account: string; page: number; rows: number }
+  | { type: "page"; account: string; page: number; rows: number; oldest?: string | null }
+  | { type: "accountDone"; account: string; pages: number; rows: number; oldest: string | null; stoppedBy: string }
   | { type: "swish"; account: string; done: number; total: number }
   | { type: "warn"; message: string };
 
@@ -48,7 +51,7 @@ export async function fetchEverything(
   opts: { bank: BankType; from: string; to: string; onEvent: (e: FetchEvent) => void },
 ): Promise<RawDump> {
   const emit = opts.onEvent;
-  const get = (uri: string) => c.get(uri);
+  const get = (uri: string) => c.getJson(uri);
 
   emit({ type: "step", label: "Väljer profil" });
   await selectProfile(c);
@@ -77,7 +80,7 @@ export async function fetchEverything(
 
   const transactions: Record<string, Obj[]> = {};
   const swishDetails: RawSwishDetail[] = [];
-  const meta: Record<string, unknown> = { pages: {}, duplicates: {}, stoppedBy: {} };
+  const meta: Record<string, unknown> = { pages: {}, duplicates: {}, stoppedBy: {}, oldest: {}, pageLog: {}, errors: {} };
 
   for (const acc of accounts) {
     if (acc.kind !== "transaction" && acc.kind !== "savings") continue; // card/loan use other endpoints
@@ -86,18 +89,30 @@ export async function fetchEverything(
     const label = acc.name ?? acc.kind;
     emit({ type: "step", label: `Transaktioner: ${label}` });
     try {
-      const r = await paginateTransactions(get, id, { since: opts.from, onPage: (page, rows) => emit({ type: "page", account: label, page, rows }) });
+      const r = await paginateTransactions(get, id, {
+        since: opts.from,
+        onPage: (page, rows, oldest) => emit({ type: "page", account: label, page, rows, oldest }),
+      });
       transactions[acc.key] = r.rows;
       (meta.pages as Obj)[acc.key] = r.pages;
       (meta.duplicates as Obj)[acc.key] = r.duplicates;
       (meta.stoppedBy as Obj)[acc.key] = r.stoppedBy;
+      (meta.oldest as Obj)[acc.key] = r.oldest;
+      (meta.pageLog as Obj)[acc.key] = r.log;
+      if (r.error) (meta.errors as Obj)[acc.key] = r.error;
+      emit({ type: "accountDone", account: label, pages: r.pages, rows: r.rows.length, oldest: r.oldest, stoppedBy: r.stoppedBy });
       if (r.stoppedBy === "max-pages") emit({ type: "warn", message: `${label}: slutade efter ${r.pages} sidor, äldsta raderna kan saknas.` });
+      if (r.stoppedBy === "error") emit({ type: "warn", message: `${label}: sida ${r.pages} gick inte att hämta (${r.error}). Behåller ${r.rows.length} rader.` });
+      if (r.stoppedBy !== "since" && r.oldest && r.oldest > opts.from && r.rows.length >= 57)
+        emit({ type: "warn", message: `${label}: nådde bara tillbaka till ${r.oldest}.` });
     } catch (e) {
       emit({ type: "warn", message: `${label}: ${e instanceof Error ? e.message : String(e)}` });
       transactions[acc.key] = [];
       continue;
     }
-    if (acc.kind === "transaction" && transactions[acc.key].some((t) => /^swish\b/i.test(String(t.description ?? "").trim()))) {
+    // The new endpoint usually carries Swish names in parsedData; only hit the legacy endpoint for rows without one.
+    const needsSwish = transactions[acc.key].some((t) => /^swish\b/i.test(rawDescription(t as RawTransaction)) && !rawHasSwishParty(t as RawTransaction));
+    if (acc.kind === "transaction" && needsSwish) {
       emit({ type: "step", label: `Swish-detaljer: ${label}` });
       try {
         const found = await enrichSwish(get, { id, key: acc.key }, transactions[acc.key], {

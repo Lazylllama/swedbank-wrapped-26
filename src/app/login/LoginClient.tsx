@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { Blob } from "@/components/motion/primitives";
 import { Processing } from "@/components/ui/Processing";
 import { useAiAvailable } from "@/components/ui/useAiAvailable";
+import { maskDump } from "@/lib/dump/mask";
 import { downloadJson } from "@/lib/friend";
 
 type Phase = "idle" | "starting" | "qr" | "fetching" | "ready" | "error";
@@ -19,6 +20,9 @@ interface Progress {
   done?: number;
   total?: number;
   message?: string;
+  oldest?: string | null;
+  pages?: number;
+  stoppedBy?: string;
 }
 
 export function LoginClient() {
@@ -28,7 +32,7 @@ export function LoginClient() {
   const [qrTick, setQrTick] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [log, setLog] = useState<string[]>([]);
-  const [pages, setPages] = useState<Record<string, { page: number; rows: number }>>({});
+  const [pages, setPages] = useState<Record<string, { page: number; rows: number; oldest?: string | null; done?: boolean }>>({});
   const [dump, setDump] = useState<unknown>(null);
   const [go, setGo] = useState(false);
   const pollRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -56,7 +60,8 @@ export function LoginClient() {
       if (e.type === "step" && e.label) setLog((l) => [...l, e.label!]);
       if (e.type === "account" && e.name) setLog((l) => [...l, `Hittade konto: ${e.name}`]);
       if (e.type === "warn" && e.message) setLog((l) => [...l, `⚠ ${e.message}`]);
-      if (e.type === "page" && e.account) setPages((p) => ({ ...p, [e.account!]: { page: e.page ?? 0, rows: e.rows ?? 0 } }));
+      if (e.type === "page" && e.account) setPages((p) => ({ ...p, [e.account!]: { page: e.page ?? 0, rows: e.rows ?? 0, oldest: e.oldest } }));
+      if (e.type === "accountDone" && e.account) setPages((p) => ({ ...p, [e.account!]: { page: e.pages ?? 0, rows: e.rows ?? 0, oldest: e.oldest, done: true } }));
       if (e.type === "swish" && e.account) setLog((l) => [...l.filter((x) => !x.startsWith("Swish-match")), `Swish-match ${e.done}/${e.total}`]);
     });
     es.addEventListener("dump", (ev) => {
@@ -155,6 +160,9 @@ export function LoginClient() {
                 Ladda ner dump (JSON) ↓
               </button>
               <p className="text-xs opacity-80">Dumpen innehåller dina transaktioner i klartext. Spara den privat, dela den inte.</p>
+              <button className="text-left text-sm font-bold underline" onClick={() => downloadJson(maskDump(dump), `wrapped26-felsokning.json`)}>
+                Ladda ner felsökningsfil (maskad, ok att dela)
+              </button>
             </div>
           )}
         </div>
@@ -179,7 +187,9 @@ export function LoginClient() {
                   ))}
                   {Object.entries(pages).map(([a, p]) => (
                     <li key={a} className="font-bold">
-                      {a}: sida {p.page}, {p.rows} rader
+                      {a}: {p.page} {p.page === 1 ? "sida" : "sidor"}, {p.rows} rader
+                      {p.oldest ? `, tillbaka till ${p.oldest}` : ""}
+                      {p.done ? " ✓" : "…"}
                     </li>
                   ))}
                 </ul>

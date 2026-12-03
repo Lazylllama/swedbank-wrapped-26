@@ -126,6 +126,9 @@ const median = (xs: number[]) => {
 const EMOJI_RE = /\p{Extended_Pictographic}/gu;
 const STOPWORDS = new Set(["och", "till", "för", "tack", "från", "med", "det", "att", "en", "the", "for"]);
 
+/** Placeholder name the normaliser uses when a row has no description at all. */
+export const UNKNOWN_MERCHANT = "Okänd";
+
 export function buildWrapped(ds: Dataset): WrappedStats {
   const { txns } = ds;
   const spend = txns.filter(isSpend);
@@ -201,6 +204,7 @@ export function buildWrapped(ds: Dataset): WrappedStats {
   const merchantSpend = spend.filter((t) => t.kind === "card" || t.kind === "autogiro" || t.kind === "einvoice");
   const byMerchant = new Map<string, { ore: number; count: number; bucket: Bucket; dates: string[] }>();
   for (const t of merchantSpend) {
+    if (t.merchantRaw === UNKNOWN_MERCHANT) continue; // "Okänd" is not a place you can be a regular at
     const m = byMerchant.get(t.merchantRaw) ?? { ore: 0, count: 0, bucket: t.bucket, dates: [] };
     m.ore -= t.amountOre;
     m.count++;
@@ -225,7 +229,7 @@ export function buildWrapped(ds: Dataset): WrappedStats {
     }
     if (!loyalty || best > loyalty.weeks || (best === loyalty.weeks && m.count > loyalty.visits)) loyalty = { name, weeks: best, visits: m.count };
   }
-  const cardOnly = merchantSpend.filter((t) => t.kind === "card");
+  const cardOnly = merchantSpend.filter((t) => t.kind === "card" && t.merchantRaw !== UNKNOWN_MERCHANT);
   const firstCard = cardOnly[0];
   const lastCard = cardOnly[cardOnly.length - 1];
 

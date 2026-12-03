@@ -32,7 +32,7 @@ export const MERCHANT_RULES: MerchantRule[] = [
   { re: /\bJOE\s*(&|AND)\s*THE\s*JUICE\b/, name: "Joe & The Juice", bucket: "fika", tags: ["kaffe"] },
   { re: /\bHBO|\bMAX\.COM\b/, name: "Max (HBO)", bucket: "noje", tags: ["streaming"] },
   { re: /\bMAX\s*(HAMB|BURG)|^MAX(?!\.COM)\b/, name: "Max", bucket: "fika", tags: ["snabbmat"] },
-  { re: /\bMCDONALDS|MC DONALDS|MCD\b/, name: "McDonald's", bucket: "fika", tags: ["snabbmat"] },
+  { re: /\bMCDONALDS|MC DONALDS|^MCD/, name: "McDonald's", bucket: "fika", tags: ["snabbmat"] },
   { re: /\bBURGER\s*KING\b/, name: "Burger King", bucket: "fika", tags: ["snabbmat"] },
   { re: /\bSUBWAY\b/, name: "Subway", bucket: "fika", tags: ["snabbmat"] },
   { re: /\bFOODORA\b/, name: "Foodora", bucket: "fika", tags: ["leverans"] },
@@ -43,6 +43,7 @@ export const MERCHANT_RULES: MerchantRule[] = [
   { re: /\bVASTTRAFIK|VÄSTTRAFIK\b/, name: "Västtrafik", bucket: "transport", tags: ["kollektivtrafik"] },
   { re: /\bSKANETRAFIKEN|SKÅNETRAFIKEN\b/, name: "Skånetrafiken", bucket: "transport", tags: ["kollektivtrafik"] },
   { re: /\bSJ\b|\bSJ AB\b/, name: "SJ", bucket: "resor" },
+  { re: /^FLIX(BUS)?\b|\bFLIXBUS\b/, name: "FlixBus", bucket: "resor" },
   { re: /\bUBER\b(?!\s*\*?\s*EATS)/, name: "Uber", bucket: "transport", tags: ["taxi"] },
   { re: /\bBOLT\b/, name: "Bolt", bucket: "transport", tags: ["taxi"] },
   { re: /\bVOI\b|\bLIME\b|\bTIER\b/, name: "Elsparkcykel", bucket: "transport" },
@@ -57,6 +58,7 @@ export const MERCHANT_RULES: MerchantRule[] = [
   { re: /\bOPENAI|CHATGPT\b/, name: "ChatGPT", bucket: "noje" },
   { re: /\bSF\s*BIO|FILMSTADEN|FILMSTADEN\b/, name: "Filmstaden", bucket: "noje" },
   { re: /\bTICKETMASTER|TICKSTER\b/, name: "Biljetter", bucket: "noje" },
+  { re: /STOCKHOLMSM(A|Ä|E)SSAN/, name: "Stockholmsmässan", bucket: "noje" },
   { re: /\bSTEAM(POWERED)?\b|VALVE\b/, name: "Steam", bucket: "spel", tags: ["gaming"] },
   { re: /\bPLAYSTATION|SONY\s*INTERACTIVE\b/, name: "PlayStation", bucket: "spel", tags: ["gaming"] },
   { re: /\bNINTENDO\b/, name: "Nintendo", bucket: "spel", tags: ["gaming"] },
@@ -72,6 +74,11 @@ export const MERCHANT_RULES: MerchantRule[] = [
   { re: /\bINET\b/, name: "Inet", bucket: "shopping" },
   { re: /\bAMAZON|AMZN\b/, name: "Amazon", bucket: "shopping" },
   { re: /\bTEMU\b/, name: "Temu", bucket: "shopping" },
+  { re: /^NORMAL\b/, name: "Normal", bucket: "shopping" },
+  { re: /\bDOLLARSTORE\b|\bDOLLAR STORE\b/, name: "Dollarstore", bucket: "shopping" },
+  { re: /\bRUSTA\b/, name: "Rusta", bucket: "shopping" },
+  { re: /\bBILTEMA\b/, name: "Biltema", bucket: "shopping" },
+  { re: /\bACTION\b/, name: "Action", bucket: "shopping" },
   { re: /\bAPOTEK|APOTEKET|APOTEA|KRONANS\b/, name: "Apotek", bucket: "halsa" },
   { re: /\bSATS\b|FRISKIS|NORDIC\s*WELLNESS|\bGYM\b/, name: "Gymmet", bucket: "halsa", tags: ["gym"] },
   { re: /\bRYANAIR|NORWEGIAN|\bSAS\b|WIZZ/, name: "Flyg", bucket: "resor" },
@@ -98,6 +105,27 @@ export function bucketFromSwedbank(group?: string, name?: string): Bucket | null
   return null;
 }
 
+/**
+ * Numeric `categoryId` on the #47 endpoint. Undocumented: these are the ids
+ * observed on real card rows, mapped by what the merchants were. Ids seen on
+ * Swish/transfers/interest (268, 302, 304, 213, 229, 4, -2) are deliberately
+ * absent, those rows get their bucket from their kind.
+ */
+const CATEGORY_ID_BUCKET: Record<string, Bucket> = {
+  "14": "mat", // ICA, Coop, Lidl
+  "71": "fika", // Max
+  "84": "fika", // McDonald's
+  "202": "fika", // small SumUp food vendors
+  "270": "transport", // SL, FlixBus
+  "306": "transport", // Västtrafik
+  "66": "shopping",
+  "113": "shopping", // Elgiganten
+};
+
+export function bucketFromCategoryId(id?: string): Bucket | null {
+  return (id && CATEGORY_ID_BUCKET[id]) || null;
+}
+
 export function matchMerchant(cleaned: string): MerchantRule | null {
   const up = cleaned.toUpperCase();
   for (const rule of MERCHANT_RULES) if (rule.re.test(up)) return rule;
@@ -106,14 +134,18 @@ export function matchMerchant(cleaned: string): MerchantRule | null {
 
 /**
  * Strip card noise: "K*ICA NARA VASA 1234", "KORTKÖP 260412 PRESSBYRAN T-CENTRALEN",
- * trailing dates/refs, "SE" country suffixes.
+ * payment-terminal prefixes ("SumUp  *KodzNugg", "ZETTLE_*CAFE", "NYX*Kafe"),
+ * trailing dates/refs/store numbers ("Max Burgers 2010", "NORMAL SE0209 S"),
+ * "SE" country suffixes.
  */
 export function cleanDescription(desc: string): string {
   let s = desc.normalize("NFC").replace(/\s+/g, " ").trim();
   s = s.replace(/^(K\*|KORTKÖP|KORTKOP|KÖP|KOP)\s*/i, "");
   s = s.replace(/^\d{6}\s+/, ""); // yymmdd prefix
-  s = s.replace(/\s+\d{4,}$/, ""); // trailing refs
-  s = s.replace(/\s+(SE|SWE|SVERIGE)$/i, "");
+  s = s.replace(/^(SUMUP|ZETTLE_?|IZ|SQ|NYX|PAYPAL|SP|PAYEX)\s*\*+\s*/i, "");
+  s = s.replace(/\s+SE\d{3,}(\s+\w)?$/i, ""); // "SE0209 S" store codes
+  s = s.replace(/\s+\d{4,}$/, ""); // trailing refs / store numbers
+  s = s.replace(/\s+(SE|SWE|SVERIGE|KB|AB|AKTIE)$/i, "");
   s = s.replace(/\*+/g, " ").replace(/\s+/g, " ").trim();
   return s;
 }

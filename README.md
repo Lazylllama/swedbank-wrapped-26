@@ -63,9 +63,15 @@ Dump-fil ──┘                                   └─> StoryPlayer / Explo
 `engagement/transactions/{id}` slutar efter cirka 40 transaktioner. Wrapped 26 använder istället
 `engagement/account/{accountId}/transactions?transactionsPerPage=57&page=N` (sidningen funkar bara med **exakt 57**) och följer `links.next.uri` tills den tar slut eller passerar 1 januari. Rader dedupliceras på `uniqueTransactionId`.
 
-Den nya endpointen saknar Swish-namn och meddelanden, och dess id:n funkar inte med `transactionDetails`. Därför listas även den gamla endpointen, Swish-raderna där får sina detaljer, och matchas tillbaka mot nya rader på belopp + beskrivning + närmaste datum (±4 dagar). Det är best effort: äldre Swishar kan sakna namn, statistiken funkar ändå. Se `src/lib/swedbank/paginate.ts` och `enrich-swish.ts`.
+Raderna från den nya endpointen ser annorlunda ut än de gamla: ingen `description` utan `text`, `dateFormatted`, `amount` som tal i kronor, en numerisk `categoryId` och `parsedData: [{key, value}]` med bl.a. `TransCode`, `BookedDate`, `MerchantName`, `SwishToName`/`SwishFromName`. All läsning av råa rader går genom `src/lib/normalize/raw.ts`, så båda formaten funkar. Några TransCodes som används: `261` kortköp, `255`/`256` Swish in/ut, `663` Swish till företag (räknas som köp), `552` överföring, `874` inbetalning från utlandet, `197` sparränta.
 
-Fältnamnen på den nya endpointen är inte dokumenterade, så schemana i `src/lib/dump/schema.ts` är medvetet toleranta. En riktig (avidentifierad) dump gör dem stramare.
+`links.next.uri` kommer som `/v5/...` och ska lösas mot `/TDE_DAP_Portal_REST_WEB/api`, inte mot värden. Om en länksida ändå blir tom provas den konstruerade `page=N`-URL:en innan sidningen ger upp. Varje sida loggas i `meta.pageLog` i dumpen.
+
+Saknar Swish-rader namn hämtas den gamla endpointen, och Swish-detaljer matchas tillbaka på belopp + beskrivning + närmaste datum (±4 dagar). Best effort.
+
+Telefonnummer, kortnummer och referenser (`SwishToNumber`, `SwishFromNumber`, `CardNumber`, `ReferenceId`, `MatchReservationId`) tas bort redan vid hämtningen.
+
+Ser något konstigt ut: ladda ner **felsökningsfilen** efter inloggningen (eller vid fel i importen). Den har samma struktur, datum och sidlogg men alla texter maskade, så den går att dela.
 
 ## Integritet
 

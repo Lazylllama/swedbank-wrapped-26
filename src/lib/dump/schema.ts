@@ -22,6 +22,8 @@ export const RawCategory = z.looseObject({
   amount: amountLike.optional(),
 });
 
+const RawParsedEntry = z.looseObject({ key: z.string().optional(), value: z.unknown().optional() });
+
 export const RawTransaction = z.looseObject({
   /** Stable id from `engagement/account/{id}/transactions` (issue #47). */
   uniqueTransactionId: z.string().optional(),
@@ -37,6 +39,19 @@ export const RawTransaction = z.looseObject({
   accountingBalance: amountLike.optional(),
   categorizations: z.looseObject({ categories: z.array(RawCategory).optional() }).optional(),
   expenseControlIncluded: z.string().optional(),
+
+  // Shape of `engagement/account/{id}/transactions` (the #47 endpoint), seen in real dumps:
+  /** The description on the new endpoint. */
+  text: z.string().optional(),
+  dateFormatted: z.string().optional(),
+  timestamp: z.string().optional(),
+  accountId: z.union([z.string(), z.number()]).optional(),
+  /** [{key, value}] with TextSv, BookedDate, TransCode, MerchantName, SwishToName, SwishFromName, ... */
+  parsedData: z.array(RawParsedEntry).nullish(),
+  categoryId: z.union([z.string(), z.number()]).nullish(),
+  detectedCategories: z.array(z.looseObject({ categoryId: z.union([z.string(), z.number()]).optional(), score: z.number().optional() })).nullish(),
+  isOwnAccountTransfer: z.boolean().optional(),
+  isUncleared: z.boolean().optional(),
 });
 export type RawTransaction = z.infer<typeof RawTransaction>;
 

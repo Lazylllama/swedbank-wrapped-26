@@ -1,7 +1,10 @@
 import type { RawDump, RawSwishDetail, RawTransaction } from "../dump/schema";
 import type { Account, Bucket, Dataset, Txn, TxnKind } from "../types";
 import { parseAmountOre } from "./amount";
-import { bucketFromSwedbank, cleanDescription, matchMerchant, prettifyMerchant } from "./merchants";
+import { bucketFromCategoryId, bucketFromSwedbank, cleanDescription, matchMerchant, prettifyMerchant } from "./merchants";
+import { rawBookedDate, rawCategoryId, rawDescription, rawHasSwishParty, rawMerchantName, rawRowDate, rawSwishName, rawTransCode, prettyPersonName } from "./raw";
+
+export { rawRowDate } from "./raw";
 
 /** FNV-1a 32-bit, hex. Good enough for dedupe keys, not for security. */
 export function fnv1a(input: string): string {
@@ -13,26 +16,50 @@ export function fnv1a(input: string): string {
   return (h >>> 0).toString(16).padStart(8, "0");
 }
 
-function isoDate(v?: string): string | null {
-  if (!v) return null;
-  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(v);
-  return m ? `${m[1]}-${m[2]}-${m[3]}` : null;
-}
-
 const SWISH_RE = /^swish\b/i;
 
-export function classifyKind(desc: string, amountOre: number): TxnKind {
+/** Extra signals from the #47 endpoint's parsedData. All optional so plain strings still classify. */
+export interface KindHints {
+  transCode?: string;
+  merchantName?: string;
+  /** parsedData has SwishToName/SwishFromName. */
+  swishParty?: boolean;
+  ownTransfer?: boolean;
+}
+
+const CARD_CODES = new Set(["261"]);
+/** Swish paid to a company (Västtrafik To Go etc), not a person. */
+const MERCHANT_SWISH_CODES = new Set(["663"]);
+const SWISH_CODES = new Set(["255", "256"]);
+const INTEREST_CODES = new Set(["197"]);
+
+export function classifyKind(desc: string, amountOre: number, hints: KindHints = {}): TxnKind {
   const d = desc.toUpperCase();
-  if (SWISH_RE.test(desc)) return amountOre >= 0 ? "swish_in" : "swish_out";
+  const code = hints.transCode;
+  if (hints.ownTransfer) return "transfer_own";
+
+  const merchantSwish = (code && MERCHANT_SWISH_CODES.has(code)) || (SWISH_RE.test(desc) && !!hints.merchantName);
+  if (!merchantSwish && (SWISH_RE.test(desc) || hints.swishParty || (code && SWISH_CODES.has(code)))) {
+    return amountOre >= 0 ? "swish_in" : "swish_out";
+  }
   if (/\bLÖN\b|\bLON\b|\bSALARY\b|\bLÖNEUTB/.test(d) && amountOre > 0) return "salary";
-  if (/\bRÄNTA\b|\bRANTA\b/.test(d)) return "interest";
+  if (/RÄNTA|\bRANTA\b|SPARRANTA/.test(d) || (code && INTEREST_CODES.has(code))) return "interest";
   if (/\bAVGIFT\b|ÅRSAVGIFT|ARSAVGIFT|\bKORTAVGIFT/.test(d)) return "fee";
   if (/^AG\s|AUTOGIRO|BG\s?AUTOGIRO/.test(d)) return "autogiro";
   if (/E-?FAKTURA|^BG\s|^PG\s|BETALNING BG|BETALNING PG/.test(d)) return "einvoice";
-  if (/ÖVERFÖRING|OVERFORING|ÖVF|INSÄTTNING|INSATTNING|EGEN ÖVERF|SPARANDE/.test(d)) {
+  if (/ÖVERFÖRING|OVERFORING|ÖVF|\bOVF\b|INSÄTTNING|INSATTNING|EGEN ÖVERF|SPARANDE|^INT BETALNING|^CDM\b|^UTLANDSBETALNING/.test(d)) {
     return amountOre >= 0 ? "transfer_in" : "transfer_out";
   }
-  if (amountOre > 0) return "refund";
+  if (amountOre > 0) {
+    // Money in is only a refund when it looks like it came back from a shop.
+    const cardLike =
+      merchantSwish ||
+      (code && CARD_CODES.has(code)) ||
+      !!hints.merchantName ||
+      /RETUR|ÅTERBET|ATERBET|REFUND/.test(d) ||
+      !!matchMerchant(cleanDescription(desc));
+    return cardLike ? "refund" : "transfer_in";
+  }
   return "card";
 }
 
@@ -40,7 +67,7 @@ function swishName(desc: string): string | undefined {
   // "Swish till Anna A", "Swish från ANNA A", "SWISH 0701234567 ANNA"
   const m = /^swish\s+(?:till|från|fran|skickad|mottagen|betalning)?\s*(?:\+?\d[\d\s-]{6,}\s*)?(.*)$/i.exec(desc.trim());
   const name = m?.[1]?.trim();
-  return name ? name : undefined;
+  return name && !/^\+?\d[\d\s-]*$/.test(name) ? name : undefined;
 }
 
 interface NormalizeOptions {
@@ -97,26 +124,28 @@ export function normalizeDump(dump: RawDump, opts: NormalizeOptions = {}): Datas
   return { bank: dump.bank, period: dump.period, accounts, txns, warnings };
 }
 
-/** The "when did you spend" date of a raw row, as used for keys and Swish matching. */
-export function rawRowDate(raw: RawTransaction): string | null {
-  return isoDate(raw.transactionDate) ?? isoDate(raw.date) ?? isoDate(raw.bookedDate) ?? isoDate(raw.accountingDate);
-}
-
 function normalizeRow(accountKey: string, raw: RawTransaction, swishIndex: Map<string, RawSwishDetail>): Txn | null {
   const date = rawRowDate(raw);
   const amountOre = parseAmountOre(raw.amount);
   if (!date || amountOre === null) return null;
-  const bookedDate = isoDate(raw.bookedDate) ?? isoDate(raw.accountingDate) ?? date;
-  const descriptionRaw = (raw.description ?? "").trim();
+  const bookedDate = rawBookedDate(raw) ?? date;
+  const descriptionRaw = rawDescription(raw);
   const balanceAfterOre = parseAmountOre(raw.accountingBalance) ?? undefined;
+  const merchantName = rawMerchantName(raw);
 
   const key =
     raw.uniqueTransactionId ??
     `h${fnv1a(`${accountKey}|${date}|${amountOre}|${descriptionRaw}|${balanceAfterOre ?? ""}`)}`;
 
-  let kind = classifyKind(descriptionRaw, amountOre);
+  let kind = classifyKind(descriptionRaw, amountOre, {
+    transCode: rawTransCode(raw),
+    merchantName,
+    swishParty: rawHasSwishParty(raw),
+    ownTransfer: raw.isOwnAccountTransfer === true,
+  });
   const cat = raw.categorizations?.categories?.[0];
-  const sbCategory = cat ? { name: cat.name, group: cat.group } : undefined;
+  const categoryId = rawCategoryId(raw);
+  const sbCategory = cat || categoryId ? { id: categoryId, name: cat?.name, group: cat?.group } : undefined;
 
   let merchantRaw: string;
   let bucket: Bucket = "ovrigt";
@@ -125,16 +154,18 @@ function normalizeRow(accountKey: string, raw: RawTransaction, swishIndex: Map<s
   if (kind === "swish_in" || kind === "swish_out") {
     const detail = swishIndex.get(`${accountKey}|${date}|${amountOre}|${descriptionRaw}`);
     const name =
+      rawSwishName(raw, amountOre) ||
       (kind === "swish_out" ? detail?.swishDetails?.recipientName : detail?.swishDetails?.payersName) ||
       swishName(descriptionRaw);
-    swish = { name: name || undefined, message: detail?.message || undefined, time: detail?.swishDetails?.transactionTime };
-    merchantRaw = name || "Swish";
+    swish = { name: name ? prettyPersonName(name) : undefined, message: detail?.message || undefined, time: detail?.swishDetails?.transactionTime };
+    merchantRaw = name ? prettyPersonName(name) : "Swish";
   } else {
-    const cleaned = cleanDescription(descriptionRaw);
-    const rule = matchMerchant(cleaned);
+    // MerchantName (when present) is the cleanest source; descriptions on the
+    // new endpoint are often terminal noise like "SumUp  *KodzNugg".
+    const cleaned = cleanDescription(merchantName || descriptionRaw);
+    const rule = matchMerchant(cleaned) ?? (merchantName ? matchMerchant(cleanDescription(descriptionRaw)) : null);
     merchantRaw = rule?.name ?? prettifyMerchant(cleaned || "Okänd");
-    bucket = rule?.bucket ?? bucketFromSwedbank(cat?.group, cat?.name) ?? "ovrigt";
-    if (rule && kind === "refund" && amountOre > 0) kind = "refund";
+    bucket = rule?.bucket ?? bucketFromSwedbank(cat?.group, cat?.name) ?? bucketFromCategoryId(categoryId) ?? "ovrigt";
     if (rule?.name === "CSN" && amountOre > 0) kind = "transfer_in";
   }
 
@@ -143,21 +174,30 @@ function normalizeRow(accountKey: string, raw: RawTransaction, swishIndex: Map<s
   return { key, accountKey, date, bookedDate, amountOre, descriptionRaw, merchantRaw, kind, bucket, sbCategory, balanceAfterOre, swish };
 }
 
-/** Pair opposite-signed transfers between own accounts on the same date. */
+const dayNum = (d: string) => Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10)) / 86400000;
+
+/**
+ * Pair opposite-signed transfers between own accounts. The two sides can be
+ * dated a weekend apart (transaction date vs booking date), so allow ±3 days
+ * and take the closest unmatched candidate.
+ */
 function markOwnTransfers(txns: Txn[]) {
-  const outs = new Map<string, Txn[]>();
-  for (const t of txns) {
-    if (t.kind === "transfer_out") {
-      const k = `${t.date}|${-t.amountOre}`;
-      outs.set(k, [...(outs.get(k) ?? []), t]);
-    }
-  }
+  const outs = new Map<number, Txn[]>();
+  for (const t of txns) if (t.kind === "transfer_out") outs.set(-t.amountOre, [...(outs.get(-t.amountOre) ?? []), t]);
   for (const t of txns) {
     if (t.kind !== "transfer_in") continue;
-    const list = outs.get(`${t.date}|${t.amountOre}`);
-    const match = list?.find((o) => o.accountKey !== t.accountKey && o.kind === "transfer_out");
-    if (match) {
-      match.kind = "transfer_own";
+    let best: Txn | null = null;
+    let bestGap = Infinity;
+    for (const o of outs.get(t.amountOre) ?? []) {
+      if (o.kind !== "transfer_out" || o.accountKey === t.accountKey) continue;
+      const gap = Math.min(Math.abs(dayNum(o.date) - dayNum(t.date)), Math.abs(dayNum(o.bookedDate) - dayNum(t.bookedDate)));
+      if (gap <= 3 && gap < bestGap) {
+        best = o;
+        bestGap = gap;
+      }
+    }
+    if (best) {
+      best.kind = "transfer_own";
       t.kind = "transfer_own";
     }
   }

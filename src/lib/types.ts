@@ -54,7 +54,7 @@ export interface Txn {
   merchantRaw: string;
   kind: TxnKind;
   bucket: Bucket;
-  sbCategory?: { name?: string; group?: string };
+  sbCategory?: { id?: string; name?: string; group?: string };
   balanceAfterOre?: number;
   swish?: { name?: string; message?: string; time?: string };
 }
