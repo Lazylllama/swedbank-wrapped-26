@@ -37,7 +37,7 @@ export function formatKr(ore: number, opts: { decimals?: boolean; sign?: boolean
     maximumFractionDigits: opts.decimals ? 2 : 0,
     signDisplay: opts.sign ? "exceptZero" : "auto",
   }).format(kr);
-  return `${formatted} kr`;
+  return `${formatted}\u00a0kr`;
 }
 
 export function formatNumber(n: number, decimals = 0): string {

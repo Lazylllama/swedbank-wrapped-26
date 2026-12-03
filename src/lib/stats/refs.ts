@@ -30,7 +30,7 @@ const SIG_LABEL: Record<string, string> = {
 export function buildStatRefs(s: WrappedStats): Record<string, StatRef> {
   const r: Record<string, StatRef> = {};
   const kr = (key: string, label: string, ore: number) => (r[key] = { label, display: formatKr(ore), value: ore });
-  const n = (key: string, label: string, v: number, suffix = "") => (r[key] = { label, display: `${formatNumber(v)}${suffix}`, value: v });
+  const n = (key: string, label: string, v: number, suffix = "") => (r[key] = { label, display: `${formatNumber(v)}${suffix.replace(/^ /, "\u00a0")}`, value: v });
   const t = (key: string, label: string, v: string) => (r[key] = { label, display: v, value: v });
 
   kr("spent", "Totalt spenderat", s.money.spentOre);

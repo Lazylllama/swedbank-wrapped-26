@@ -65,6 +65,8 @@ export interface WrappedStats {
     first: { date: string; name: string; ore: number } | null;
     last: { date: string; name: string; ore: number } | null;
     loyalty: { name: string; weeks: number; visits: number } | null;
+    /** ISO week numbers (1-53) with at least one visit to topByCount[0]. */
+    regularWeeks: number[];
   };
   categories: { bucket: Bucket; ore: number; share: number; count: number }[];
   calendar: {
@@ -400,6 +402,7 @@ export function buildWrapped(ds: Dataset): WrappedStats {
       first: firstCard ? { date: firstCard.date, name: firstCard.merchantRaw, ore: -firstCard.amountOre } : null,
       last: lastCard ? { date: lastCard.date, name: lastCard.merchantRaw, ore: -lastCard.amountOre } : null,
       loyalty,
+      regularWeeks: topByCount[0] ? [...new Set((byMerchant.get(topByCount[0].name)?.dates ?? []).map((d) => isoWeekKey(d) % 100))].sort((a, b) => a - b) : [],
     },
     categories,
     calendar: {
