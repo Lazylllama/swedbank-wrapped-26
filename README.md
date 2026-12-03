@@ -1,36 +1,92 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Wrapped 26
 
-## Getting Started
+Ditt bankår 2026 som en Spotify Wrapped-story, med en roast skriven av Claude. Hämtar data från Swedbank/Sparbanken via Mobilt BankID (samma metod som [SwedbankJson](https://github.com/walle89/SwedbankJson), portad till TypeScript) eller från en JSON-dump.
 
-First, run the development server:
+> **Inofficiellt hobbyprojekt.** Inte kopplat till, sponsrat av eller godkänt av Swedbank eller Sparbankerna. Använder bankens inofficiella mobil-API. Kör det bara mot ditt eget konto, på din egen dator. Ska aldrig deployas publikt.
+
+## Kom igång
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
+bun install
+```
+
+Logga in mot Anthropic (en gång). Webbläsarinloggning, ingen nyckel att hantera:
+
+```bash
+ant auth login
+```
+
+Eller lägg en nyckel i `.env.local` (se `.env.example`):
+
+```bash
+cp .env.example .env.local
+```
+
+Starta (binder bara till 127.0.0.1):
+
+```bash
 bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Öppna http://127.0.0.1:3000. Utan Anthropic-inloggning funkar allt utom roasten: demon kör på handskrivna fixturtexter och riktig data får neutrala texter.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Sidor
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+| Sida | Vad |
+| --- | --- |
+| `/` | Start: BankID, importera dump, demo. Toggle för Claude och sv/en. |
+| `/login` | Mobilt BankID med QR, hämtning med live-progress, ladda ner dump. |
+| `/demo` | Ett påhittat men realistiskt 2026 genom hela pipelinen. |
+| `/wrapped` | Din story (ligger i sessionStorage, försvinner med fliken). |
+| `/wrapped/explore`, `/demo/explore` | Dra-runt-canvas med varje siffra, GRID-läge, sök. |
+| `/compare` | Ladda kompisars exportfiler, head-to-head och persona-karusell. |
+| `/design` | Hela designsystemet: paletter, typ, rörelse, komponenter, ljud, alla 17 slides levande. |
 
-## Learn More
+Story-kontroller: tryck höger/vänster, håll inne för paus, svep, piltangenter, mellanslag, `M` för ljud. Tryck under en slides entré så hoppar allt till slutläget.
 
-To learn more about Next.js, take a look at the following resources:
+## Så flödar datan
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+```
+BankID QR ─┐                                   ┌─> /api/ai (Claude: butiksnamn + persona/texter, cachat i .cache/)
+           ├─> RawDump ─> normalize ─> stats ─>┤
+Dump-fil ──┘                                   └─> StoryPlayer / Explore / Share / Compare
+/demo: seedad generator ─> RawDump (samma form) + fixturtexter
+```
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+1. **Hämtning** (`src/lib/swedbank/`, bara server): AppData (appID + useragent) från `walle89/sbj-resources`, cachat 24 h. BankID QR: `POST identification/bankid/mobile` → poll `GET .../verify` → QR-bilden hämtas om varje poll. Sen `profile/` → `POST profile/{id}` → `engagement/overview` → transaktioner per konto → Swish-detaljer → `PUT identification/logout`.
+2. **Normalisering** (`src/lib/normalize/`): belopp som `"-1 759,94"` blir öre, transaktionstyp (kort, Swish, autogiro, lön, egen överföring…), butiksnamn städas, Swedbanks egna kategorier mappas till tio hinkar, dubletter tas bort.
+3. **Statistik** (`src/lib/stats/`): allt räknas lokalt och deterministiskt: totalsummor, månader, lönehelgen, topplistor, stamkund, vanor, kalender, Swish, prenumerationer, rekord. `refs.ts` gör en platt lista med färdigformaterade siffror.
+4. **Claude** (`src/lib/ai/`): får bara avrundade aggregat och stat-nycklar. Den skriver `{spent}` istället för siffror och appen fyller i värdet, så Claude kan inte hitta på belopp. Strukturerad output med zod-schema, svaren cachas på disk.
 
-## Deploy on Vercel
+### SwedbankJson issue #47
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+`engagement/transactions/{id}` slutar efter cirka 40 transaktioner. Wrapped 26 använder istället
+`engagement/account/{accountId}/transactions?transactionsPerPage=57&page=N` (sidningen funkar bara med **exakt 57**) och följer `links.next.uri` tills den tar slut eller passerar 1 januari. Rader dedupliceras på `uniqueTransactionId`.
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Den nya endpointen saknar Swish-namn och meddelanden, och dess id:n funkar inte med `transactionDetails`. Därför listas även den gamla endpointen, Swish-raderna där får sina detaljer, och matchas tillbaka mot nya rader på belopp + beskrivning + närmaste datum (±4 dagar). Det är best effort: äldre Swishar kan sakna namn, statistiken funkar ändå. Se `src/lib/swedbank/paginate.ts` och `enrich-swish.ts`.
+
+Fältnamnen på den nya endpointen är inte dokumenterade, så schemana i `src/lib/dump/schema.ts` är medvetet toleranta. En riktig (avidentifierad) dump gör dem stramare.
+
+## Integritet
+
+- Banksessionen (cookies) ligger bara i serverns minne, dör efter 10 minuter och loggas ut direkt efter hämtningen. Inget bankdata skrivs till disk på servern.
+- Dumpen skickas direkt till webbläsaren. Laddar du ner den innehåller den dina transaktioner i klartext, så dela den inte.
+- Claude ser aldrig kontonummer, saldon, transaktionslistor, Swish-namn (bara "Person A", "Person B"…) eller Swish-meddelanden (bara emoji-statistik). Se `src/lib/ai/redact.ts`.
+- Delningsbilder och kompisexporter innehåller bara persona och sammanställda siffror.
+- `.cache/`, `*.dump.json`, `.env*` är gitignorerade.
+
+## Utveckling
+
+```bash
+bun test
+```
+
+```bash
+bun run lint
+```
+
+```bash
+bun run build
+```
+
+Det här är Next.js 16 med Cache Components påslaget: läs `node_modules/next/dist/docs/` innan du ändrar routing eller caching (se `AGENTS.md`).

@@ -1,25 +1,18 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
+import { useAiAvailable } from "@/components/ui/useAiAvailable";
 import { WrappedExperience } from "@/components/WrappedExperience";
 import type { WrappedBundle } from "@/lib/bundle";
 import { useIsClient } from "@/lib/hooks/use-is-client";
-import { aiAvailable, demoBundle, requestCopy } from "@/lib/pipeline";
+import { demoBundle, requestCopy } from "@/lib/pipeline";
 
 export function DemoClient({ startAt = 0 }: { startAt?: number }) {
   const isClient = useIsClient();
   const [bundle, setBundle] = useState<WrappedBundle | null>(null);
-  const [ai, setAi] = useState(false);
+  const ai = useAiAvailable();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    let alive = true;
-    aiAvailable().then((v) => alive && setAi(v));
-    return () => {
-      alive = false;
-    };
-  }, []);
 
   const demo = useMemo(() => (isClient ? demoBundle() : null), [isClient]);
 

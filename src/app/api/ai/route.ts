@@ -1,4 +1,5 @@
 import Anthropic from "@anthropic-ai/sdk";
+import { connection } from "next/server";
 import { existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -13,6 +14,7 @@ function credentialsLikelyPresent() {
 }
 
 export async function GET() {
+  await connection(); // checked per request, never prerendered
   return Response.json({ available: credentialsLikelyPresent() });
 }
 

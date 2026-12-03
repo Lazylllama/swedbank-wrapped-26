@@ -182,13 +182,11 @@ export function RecordsSlide(p: SlideProps) {
 export function PersonaSlide(p: SlideProps) {
   const { persona, flex, grind } = p.b.copy;
   const { still, playing } = useClock();
-  const [phase, setPhase] = useState<"reveal" | "card">(still ? "card" : "reveal");
+  const [revealed, setRevealed] = useState(false);
+  const phase: "reveal" | "card" = still || revealed ? "card" : "reveal";
   useEffect(() => {
-    if (still) {
-      setPhase("card");
-      return;
-    }
-    const t = setTimeout(() => setPhase("card"), 3000);
+    if (still) return;
+    const t = setTimeout(() => setRevealed(true), 3000);
     return () => clearTimeout(t);
   }, [still]);
   useSchedule(playing && !still, [

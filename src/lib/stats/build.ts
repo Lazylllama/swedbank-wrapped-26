@@ -1,6 +1,6 @@
 import { isIncome, isSpend } from "../normalize/transaction";
 import { MERCHANT_RULES, type SignatureTag } from "../normalize/merchants";
-import { BUCKETS, type Bucket, type Dataset, type Txn } from "../types";
+import { BUCKETS, type Bucket, type Dataset } from "../types";
 
 export const MONTHS_SV = ["jan", "feb", "mar", "apr", "maj", "jun", "jul", "aug", "sep", "okt", "nov", "dec"] as const;
 export const MONTHS_SV_LONG = ["januari", "februari", "mars", "april", "maj", "juni", "juli", "augusti", "september", "oktober", "november", "december"] as const;

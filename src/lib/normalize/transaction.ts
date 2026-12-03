@@ -97,8 +97,13 @@ export function normalizeDump(dump: RawDump, opts: NormalizeOptions = {}): Datas
   return { bank: dump.bank, period: dump.period, accounts, txns, warnings };
 }
 
+/** The "when did you spend" date of a raw row, as used for keys and Swish matching. */
+export function rawRowDate(raw: RawTransaction): string | null {
+  return isoDate(raw.transactionDate) ?? isoDate(raw.date) ?? isoDate(raw.bookedDate) ?? isoDate(raw.accountingDate);
+}
+
 function normalizeRow(accountKey: string, raw: RawTransaction, swishIndex: Map<string, RawSwishDetail>): Txn | null {
-  const date = isoDate(raw.transactionDate) ?? isoDate(raw.date) ?? isoDate(raw.bookedDate) ?? isoDate(raw.accountingDate);
+  const date = rawRowDate(raw);
   const amountOre = parseAmountOre(raw.amount);
   if (!date || amountOre === null) return null;
   const bookedDate = isoDate(raw.bookedDate) ?? isoDate(raw.accountingDate) ?? date;

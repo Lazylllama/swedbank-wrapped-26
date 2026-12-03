@@ -11,6 +11,7 @@ export function scrub(s: string): string {
     .replace(/\b\d{6,8}[-+]?\d{4}\b/g, "[nr]") // personnummer
     .replace(/\+?46[\s-]?\d[\d\s-]{6,}/g, "[tel]")
     .replace(/\b0\d{1,3}[\s-]?\d{5,}\b/g, "[tel]")
+    .replace(/\b0\d{1,3}[\s-]?\d{2,3}[\s-]?\d{2}[\s-]?\d{2}\b/g, "[tel]")
     .replace(/\b\d[\d\s-]{7,}\d\b/g, "[nr]");
 }
 

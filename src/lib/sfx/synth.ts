@@ -8,11 +8,13 @@
 let ctx: AudioContext | null = null;
 let master: GainNode | null = null;
 let enabled = true;
+let prefLoaded = false;
 let noiseBuffer: AudioBuffer | null = null;
 
 const listeners = new Set<(on: boolean) => void>();
 
 export function isSoundOn() {
+  if (!prefLoaded && typeof window !== "undefined") loadSoundPref();
   return enabled;
 }
 
@@ -27,10 +29,13 @@ export function setSoundOn(on: boolean) {
 
 export function onSoundChange(fn: (on: boolean) => void) {
   listeners.add(fn);
-  return () => listeners.delete(fn);
+  return () => {
+    listeners.delete(fn);
+  };
 }
 
 export function loadSoundPref() {
+  prefLoaded = true;
   try {
     const v = localStorage.getItem("w26-sound");
     if (v !== null) enabled = v === "1";

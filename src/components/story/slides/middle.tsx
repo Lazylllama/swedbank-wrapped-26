@@ -29,7 +29,7 @@ export function CategorySlide(p: SlideProps) {
   const tr = useTr();
   const R = 70;
   const C = 2 * Math.PI * R;
-  let offset = 0;
+  const offsets = cats.map((_, i) => cats.slice(0, i).reduce((sum, c) => sum + c.share * C, 0));
   const colors = ["var(--fg)", "var(--accent)", "var(--accent2)", "color-mix(in oklab, var(--fg) 45%, var(--bg))", "color-mix(in oklab, var(--accent) 50%, var(--bg))"];
   return (
     <SlideShell palette="mint">
@@ -51,13 +51,12 @@ export function CategorySlide(p: SlideProps) {
                   fill="none"
                   stroke={colors[i]}
                   strokeWidth="34"
-                  strokeDashoffset={-offset}
+                  strokeDashoffset={-offsets[i]}
                   initial={{ strokeDasharray: `0 ${C}` }}
                   animate={{ strokeDasharray: `${Math.max(0, len - 2)} ${C}` }}
                   transition={tr({ duration: 0.7, delay: 0.6 + i * 0.25, ease: EASE_EXPO })}
                 />
               );
-              offset += len;
               return el;
             })}
           </svg>

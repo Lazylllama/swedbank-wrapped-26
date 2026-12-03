@@ -1,7 +1,7 @@
 "use client";
 
 import { animate, motion, useMotionValue, useMotionValueEvent, useTransform } from "motion/react";
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, useLayoutEffect } from "react";
 import { hit, pop, tick } from "@/lib/sfx/synth";
 import { EASE_EXPO, EASE_SETTLE, EASE_SLAM, useClock, useTr } from "./clock";
 
@@ -13,7 +13,9 @@ export interface Segment {
 /** Fire side effects (sounds) at fixed offsets after mount. */
 export function useSchedule(enabled: boolean, events: { at: number; fn: () => void }[]) {
   const ref = useRef(events);
-  ref.current = events;
+  useLayoutEffect(() => {
+    ref.current = events;
+  });
   useEffect(() => {
     if (!enabled) return;
     const ids = ref.current.map((e) => setTimeout(e.fn, e.at));
@@ -113,14 +115,13 @@ export function CountUp({
   useEffect(() => {
     if (still) {
       mv.jump(value);
-      setDisplay(format(value));
       return;
     }
     const c = animate(mv, value, { duration, delay, ease: EASE_EXPO });
     return () => c.stop();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [value, still]);
-  return <span className={`tabular ${className}`}>{display}</span>;
+  return <span className={`tabular ${className}`}>{still ? format(value) : display}</span>;
 }
 
 /* ───────────────────── Rise / Cascade ───────────────────── */
@@ -323,10 +324,7 @@ export function Scramble({ text, delay = 0.3, duration = 1.1, className = "" }: 
   const { still, playing } = useClock();
   const [out, setOut] = useState(still ? text : "");
   useEffect(() => {
-    if (still) {
-      setOut(text);
-      return;
-    }
+    if (still) return;
     let raf = 0;
     const start = performance.now() + delay * 1000;
     const loop = (now: number) => {
@@ -345,7 +343,7 @@ export function Scramble({ text, delay = 0.3, duration = 1.1, className = "" }: 
   }, [text, still, delay, duration, playing]);
   return (
     <span className={className} aria-label={text}>
-      {out}
+      {still ? text : out}
     </span>
   );
 }

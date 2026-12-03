@@ -2,9 +2,9 @@
 
 import { AnimatePresence, motion, useMotionValue, useReducedMotion, useTransform, type MotionValue } from "motion/react";
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { WrappedBundle } from "@/lib/bundle";
-import { haptic, isSoundOn, loadSoundPref, onSoundChange, setSoundOn, unlockAudio, whoosh } from "@/lib/sfx/synth";
+import { haptic, isSoundOn, onSoundChange, setSoundOn, unlockAudio, whoosh } from "@/lib/sfx/synth";
 import { SLIDE_DURATION, SLIDE_PALETTE, type SlideId } from "@/lib/slides";
 import { ClockContext } from "../motion/clock";
 import { Blob } from "../motion/primitives";
@@ -20,8 +20,9 @@ export function StoryPlayer({ bundle, actions, startAt = 0 }: { bundle: WrappedB
   const [dir, setDir] = useState<1 | -1>(1);
   const [userPaused, setUserPaused] = useState(false);
   const [held, setHeld] = useState(false);
-  const [instant, setInstant] = useState(false);
-  const [sound, setSound] = useState(true);
+  // Which slide run was tapped to settle; a new slide/replay key resets it implicitly.
+  const [instantKey, setInstantKey] = useState<string | null>(null);
+  const sound = useSyncExternalStore(onSoundChange, isSoundOn, () => true);
   const [playKey, setPlayKey] = useState(0);
   const reduced = useReducedMotion() ?? false;
   const progress = useMotionValue(0);
@@ -29,11 +30,8 @@ export function StoryPlayer({ bundle, actions, startAt = 0 }: { bundle: WrappedB
   const id = ids[index];
   const duration = SLIDE_DURATION[id];
   const paused = userPaused || held;
-
-  useEffect(() => {
-    setSound(loadSoundPref());
-    return onSoundChange(setSound) as () => void;
-  }, []);
+  const runKey = `${index}-${playKey}`;
+  const instant = instantKey === runKey;
 
   const go = useCallback(
     (delta: 1 | -1) => {
@@ -62,7 +60,6 @@ export function StoryPlayer({ bundle, actions, startAt = 0 }: { bundle: WrappedB
   useEffect(() => {
     elapsed.current = 0;
     progress.set(0);
-    setInstant(false);
   }, [index, playKey, progress]);
 
   // Auto-advance timer
@@ -128,7 +125,7 @@ export function StoryPlayer({ bundle, actions, startAt = 0 }: { bundle: WrappedB
     const left = e.clientX - rect.left < rect.width * 0.3;
     if (left) return go(-1);
     if (!instant && elapsed.current < SETTLE_MS && !reduced) {
-      setInstant(true);
+      setInstantKey(runKey);
       return;
     }
     go(1);
